@@ -8,7 +8,7 @@ from reading_summarizer.titles import saved_link, title_from_link
     [
         ("https://medium.com/x/a-plain-guide-31e9974ed20c", "A plain guide"),
         ("https://blog.example/posts/window-functions/?utm=1", "Window functions"),
-        ("https://lnkd.in/p/gC25ZmK9", "Saved link from lnkd.in"),
+        ("https://example.com/p/gC25ZmK9", "Saved link from example.com"),
         ("https://[", None),
         ("not a link", None),
     ],
@@ -30,3 +30,20 @@ def test_links_of_subpages_and_images_are_not_the_address() -> None:
     )
 
     assert saved_link(None, body) is None
+
+
+@pytest.mark.parametrize(
+    ("body", "title"),
+    [
+        ("![](https://img.example/a.png)", "LinkedIn post, Dec 26, 2026"),
+        (
+            "## Invented words about a pipeline that broke on a quiet Friday",
+            "Invented words about a pipeline that broke on",
+        ),
+    ],
+)
+def test_a_linkedin_post_is_named_by_its_text_or_date(body: str, title: str) -> None:
+    link = "https://lnkd.in/p/gC25ZmK9"
+
+    # 02:00 UTC is still the evening before for the owner.
+    assert title_from_link(link, body, "2026-12-27T02:00:00.000Z") == title

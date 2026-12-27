@@ -115,7 +115,10 @@ def _raw_item(page: dict[str, Any], body: str) -> RawItem:
 
 
 def _named(
-    connection: psycopg.Connection, notion: NotionClient, item: RawItem
+    connection: psycopg.Connection,
+    notion: NotionClient,
+    item: RawItem,
+    added: str | None,
 ) -> RawItem:
     """Give a page without a title one made from its link, in Notion too.
 
@@ -126,7 +129,7 @@ def _named(
     if payload["title"]:
         return item
     link = saved_link(payload["url"], payload["body"])
-    title = title_from_link(link) if link else None
+    title = title_from_link(link, payload["body"], added) if link else None
     if not title or connection.execute(_SUMMARIZED, (item.source_item_id,)).fetchone():
         return item
     try:
@@ -164,7 +167,10 @@ def collect(database_url: str, notion: NotionClient, data_source_id: str) -> Run
                     pages.append(page)
         return [
             _named(
-                connection, notion, _raw_item(page, notion.page_markdown(page["id"]))
+                connection,
+                notion,
+                _raw_item(page, notion.page_markdown(page["id"])),
+                page.get("created_time"),
             )
             for page in pages
         ]
