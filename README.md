@@ -26,6 +26,13 @@ docker compose run --rm app
 
 `collect` copies new and changed pages of the Reading List into `raw_items`, then rebuilds `items` from the newest row of each page. A second run adds nothing. It needs `DATABASE_URL`, `NOTION_TOKEN` and `NOTION_READING_LIST_ID`, and prints counts and ids only.
 
+## Summarize
+
+`summarize` asks Gemini for a summary of up to three items that are ready, and writes it back to the Reading List. `run` does `collect` and then `summarize`. Both also need `GEMINI_API_KEY`.
+
+- Pasted text of at least 200 characters, links aside, is used. Without it, a public web page is opened: https only, following `robots.txt`, never `medium.com` or `linkedin.com`. After two failed tries the item is listed by its title.
+- Links and email addresses are removed from the text before it is sent.
+
 ## Release to production
 
 A merge that changes the app starts the **Release** workflow. It first shows the SQL, then waits. Nothing changes until the owner chooses **Review deployments** and approves the `production` environment. It then updates the tables and checks that they exist.

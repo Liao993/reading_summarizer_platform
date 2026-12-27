@@ -4,6 +4,7 @@ from typing import Any
 
 import psycopg
 
+from reading_summarizer import settings
 from reading_summarizer.load import RawItem, RunResult, load
 from reading_summarizer.notion import NotionClient
 
@@ -22,10 +23,11 @@ SELECT DISTINCT ON (source, source_item_id)
     source_item_id,
     nullif(payload->>'url', ''),
     nullif(payload->>'title', ''),
-    -- Notion writes an empty line as a tag, which is not text.
-    regexp_replace(
-        coalesce(payload->>'body', ''), '<(empty-block|unknown)[^>]*/>', '', 'g'
-    ) ~ '\\S'
+    -- Links, images and Notion's tags (an empty line is one) are not an article.
+    length(regexp_replace(
+        coalesce(payload->>'body', ''),
+        '!?\\[[^]]*\\]\\([^)]*\\)|<[^<>]*>|https?://\\S+|www\\.\\S+|\\s', '', 'g'
+    )) >= %s
 FROM raw_items
 WHERE source = 'notion'
 ORDER BY source, source_item_id, id DESC
@@ -37,7 +39,8 @@ ON CONFLICT (source, source_item_id) DO UPDATE SET
         WHEN items.url IS DISTINCT FROM excluded.url THEN 0
         ELSE items.fetch_tries
     END,
-    updated_at = now()
+    updated_at = now(),
+    synced_at = NULL
 WHERE (items.url, items.title, items.has_text)
     IS DISTINCT FROM (excluded.url, excluded.title, excluded.has_text)
 """
@@ -74,6 +77,6 @@ def collect(database_url: str, notion: NotionClient, data_source_id: str) -> Run
         ]
 
     def transform(connection: psycopg.Connection) -> None:
-        connection.execute(_ITEMS_FROM_RAW)
+        connection.execute(_ITEMS_FROM_RAW, (settings.MIN_PASTED_CHARACTERS,))
 
     return load(database_url, fetch, job=JOB, transform=transform)
