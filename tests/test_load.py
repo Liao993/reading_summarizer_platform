@@ -79,6 +79,24 @@ def test_a_failed_run_is_recorded_and_nothing_stays_behind(url: str) -> None:
     assert error_type
 
 
+def test_a_lost_connection_still_records_the_failure(
+    url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def lose_the_connection(
+        connection: psycopg.Connection, run_id: int, items: list[RawItem]
+    ) -> int:
+        query(url, f"SELECT pg_terminate_backend({connection.info.backend_pid})")
+        connection.execute("SELECT 1")
+        return 0
+
+    monkeypatch.setattr("reading_summarizer.load._insert", lose_the_connection)
+
+    with pytest.raises(LoadError):
+        load(url, SAMPLE_ITEMS)
+
+    assert query(url, "SELECT status FROM pipeline_runs") == [("failed",)]
+
+
 @pytest.mark.parametrize("items", [BROKEN, BROKEN[:1]], ids=["failing", "working"])
 def test_logs_contain_no_titles_or_text(
     url: str,
@@ -114,6 +132,7 @@ def test_invented_articles_never_go_to_a_remote_database(
     [
         "postgresql://u@localhost/reading?host=db.example.com",
         "postgresql://u@localhost,db.example.com/reading",
+        "postgresql://u@localhost/reading?hostaddr=203.0.113.5",
     ],
 )
 def test_a_url_cannot_smuggle_in_a_remote_host(

@@ -1,5 +1,6 @@
 """Save items exactly as they arrived, safely repeatable (ELT)."""
 
+import contextlib
 import hashlib
 import json
 from collections.abc import Sequence
@@ -53,14 +54,24 @@ def load(
             added = _insert(connection, run_id, items)
         except Exception as error:
             error_type = type(error).__name__
-            connection.execute(
-                "UPDATE pipeline_runs SET status = 'failed', finished_at = now(), "
-                "error_type = %s WHERE id = %s",
-                (error_type, run_id),
-            )
+            _record_failure(database_url, run_id, error_type)
             # "from None": the database error quotes the row, which must not be logged.
             raise LoadError(run_id, error_type) from None
     return RunResult(run_id, len(items), added)
+
+
+def _record_failure(database_url: str, run_id: int, error_type: str) -> None:
+    # A new connection, because a lost one is a common reason for failing. If the
+    # database is still away, the run stays "running" and the load still fails.
+    with (
+        contextlib.suppress(psycopg.Error),
+        psycopg.connect(database_url, autocommit=True) as connection,
+    ):
+        connection.execute(
+            "UPDATE pipeline_runs SET status = 'failed', finished_at = now(), "
+            "error_type = %s WHERE id = %s",
+            (error_type, run_id),
+        )
 
 
 def _insert(

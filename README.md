@@ -12,7 +12,7 @@ Needs Docker and [uv](https://docs.astral.sh/uv/).
 uv sync                             # install
 docker compose up -d --wait db      # throwaway Postgres
 uv run just check                   # format, lint, types, tests
-docker compose up app               # create the tables, load five invented articles
+docker compose up --build app       # create the tables, load five invented articles
 docker compose down                 # throw the database away
 ```
 

@@ -15,6 +15,15 @@ from reading_summarizer.sample_data import SAMPLE_ITEMS
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "db"}
 
 
+def _is_local(database_url: str) -> bool:
+    # Ask the driver where it will connect: "?host=" overrides the URL, and
+    # "hostaddr" or PGHOSTADDR overrides the host.
+    conninfo = conninfo_to_dict(database_url)
+    if "hostaddr" in conninfo or os.environ.get("PGHOSTADDR"):
+        return False
+    return conninfo.get("host") in LOCAL_HOSTS
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="reading_summarizer")
     parser.add_argument("--version", action="version", version=__version__)
@@ -31,11 +40,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Set DATABASE_URL first.", file=sys.stderr)
         return 2
     try:
-        # Ask the driver where it will connect: "?host=" overrides the URL.
-        if (
-            command == "sample-load"
-            and conninfo_to_dict(database_url).get("host") not in LOCAL_HOSTS
-        ):
+        if command == "sample-load" and not _is_local(database_url):
             print("sample-load is for development databases.", file=sys.stderr)
             return 2
         migrate(database_url)

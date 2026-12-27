@@ -12,4 +12,4 @@ One table, `raw_items`, holds each arrival in a `jsonb` column and is never edit
 One table per source: a new source would need a migration, and the fields are not known yet. Checking for duplicates in code: a bug or two overlapping runs could still write one.
 
 ## Consequences
-Later steps must read fields out of JSON and pick the newest row per item. `jsonb` keeps the values, not the key order or spacing of the original.
+Later steps must read fields out of JSON and pick the newest row per item. `jsonb` keeps the values, not the key order or spacing of the original. An item that changes and then changes back adds no third row, so the newest row would show the middle version. The sources in F02 must decide whether that matters before anything relies on the newest row.
