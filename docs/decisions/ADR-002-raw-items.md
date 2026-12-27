@@ -1,6 +1,6 @@
 # ADR-002: One raw table with a JSON payload
 
-Status: Accepted, Dec 27, 2026
+Status: Accepted, Dec 27, 2026. Its unique rule is replaced by ADR-003.
 
 ## Context
 Items will come from Notion, newsletters and pasted text, with different fields. They must be kept as they arrived, and a rerun must not duplicate them.
