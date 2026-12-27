@@ -22,6 +22,10 @@ Running the load again adds nothing:
 docker compose run --rm app
 ```
 
+## Collect from Notion
+
+`collect` copies new and changed pages of the Reading List into `raw_items`, then rebuilds `items` from the newest row of each page. A second run adds nothing. It needs `DATABASE_URL`, `NOTION_TOKEN` and `NOTION_READING_LIST_ID`, and prints counts and ids only.
+
 ## Release to production
 
 A merge that changes the app starts the **Release** workflow. It first shows the SQL, then waits. Nothing changes until the owner chooses **Review deployments** and approves the `production` environment. It then updates the tables and checks that they exist.

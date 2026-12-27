@@ -1,4 +1,5 @@
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import psycopg
@@ -82,9 +83,7 @@ def test_a_failed_run_is_recorded_and_nothing_stays_behind(url: str) -> None:
 def test_a_lost_connection_still_records_the_failure(
     url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def lose_the_connection(
-        connection: psycopg.Connection, run_id: int, items: list[RawItem]
-    ) -> int:
+    def lose_the_connection(connection: psycopg.Connection, *args: object) -> int:
         query(url, f"SELECT pg_terminate_backend({connection.info.backend_pid})")
         connection.execute("SELECT 1")
         return 0
@@ -141,3 +140,21 @@ def test_a_url_cannot_smuggle_in_a_remote_host(
     monkeypatch.setenv("DATABASE_URL", url)
 
     assert main(["sample-load"]) == 2
+
+
+def test_text_that_changes_back_adds_a_third_row(url: str) -> None:
+    first = RawItem("sample", "a1", {"text": "Invented A."})
+    second = RawItem("sample", "a1", {"text": "Invented B."})
+
+    added = [load(url, [item]).rows_added for item in (first, second, first)]
+
+    assert added == [1, 1, 1]
+    assert count_items(url) == 3
+
+
+def test_a_second_load_waits_for_the_first(url: str) -> None:
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda _: load(url, SAMPLE_ITEMS), range(8)))
+
+    assert sum(result.rows_added for result in results) == 5
+    assert count_items(url) == 5
