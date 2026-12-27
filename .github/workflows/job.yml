@@ -1,0 +1,47 @@
+# The daily job. It runs the image the last approved release published, never the
+# code on main. Started by hand until the schedule arrives with the email.
+name: Job
+on:
+  workflow_dispatch:
+
+permissions:
+  packages: read
+  attestations: read
+
+concurrency:
+  group: reading-job
+  cancel-in-progress: false
+
+jobs:
+  run:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production-job
+    timeout-minutes: 20
+    env:
+      IMAGE: ghcr.io/liao993/reading_summarizer_platform:released
+    steps:
+      # Another workflow could move the "released" tag. So the image must carry
+      # the signature of the release workflow on main, and runs by its digest.
+      - name: Get the released image and check who built it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull --quiet "$IMAGE"
+          ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
+          gh attestation verify "oci://$ref" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-ref refs/heads/main --deny-self-hosted-runners
+          echo "REF=$ref" >> "$GITHUB_ENV"
+      # "-e NAME" hands a value over without writing it in the command.
+      - name: Collect and summarize
+        run: >-
+          docker run --rm
+          -e DATABASE_URL -e GEMINI_API_KEY -e NOTION_TOKEN -e NOTION_READING_LIST_ID
+          "$REF" run
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          NOTION_READING_LIST_ID: ${{ secrets.NOTION_READING_LIST_ID }}
