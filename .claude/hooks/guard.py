@@ -6,6 +6,8 @@ is blocked too, and a command built at run time gets through. The real limit is
 that the agent's own account has no rights on production.
 """
 
+from __future__ import annotations
+
 import json
 import re
 import subprocess
@@ -21,10 +23,20 @@ COMMAND_RULES = [
         r"\b(drop\s+(table|schema|catalog|database|view|volume)|truncate\s+table)\b",
         "drop",
     ),
-    (r"\bgit\b[^;&|\n]*\bpush\b[^;&|\n]*\s(--force\S*|-f)\b", "force push"),
     (
-        r"\bgit\b[^;&|\n]*\bpush\b[^;&|\n]*(\s|:)\+?(refs/heads/)?main($|[\s'\";|&)])",
+        r"\bgit\b[^;&|\n]*\bpush\b[^;&|\n]*\s"
+        r"(--force\S*|--mirror|--all|-[a-z]*f[a-z]*(?=\s|$)|[\"']?\+\S+)",
+        "force push",
+    ),
+    (
+        r"\bgit\b[^;&|\n]*\bpush\b[^;&|\n]*(\s|:)[\"']?\+?(refs/heads/)?main"
+        r"($|[\s'\";|&)])",
         "push to main",
+    ),
+    (
+        r"(^|[;&|(\n]|\bsudo\b|\bxargs\b)\s*rm\s+([^;&|\n]*\s)?"
+        r"(-[a-z]*r[a-z]*|--recursive)\b",
+        "bulk delete",
     ),
 ]
 
@@ -42,7 +54,8 @@ def current_branch(cwd: str) -> str:
 
 def reason_to_block(tool: str, tool_input: dict, branch: str) -> str | None:
     if tool == "Bash":
-        command = tool_input.get("command", "")
+        # A backslash at the end of a line joins it to the next one.
+        command = tool_input.get("command", "").replace("\\\n", " ")
         for pattern, reason in COMMAND_RULES:
             if re.search(pattern, command, re.IGNORECASE):
                 return reason
@@ -56,12 +69,16 @@ def reason_to_block(tool: str, tool_input: dict, branch: str) -> str | None:
 
 
 def main() -> None:
-    call = json.load(sys.stdin)
-    reason = reason_to_block(
-        call.get("tool_name", ""),
-        call.get("tool_input", {}),
-        current_branch(call.get("cwd") or "."),
-    )
+    try:
+        call = json.load(sys.stdin)
+        reason = reason_to_block(
+            call.get("tool_name", ""),
+            call.get("tool_input", {}),
+            current_branch(call.get("cwd") or "."),
+        )
+    except Exception as error:
+        # Only exit code 2 blocks a call, so a broken hook must not end another way.
+        reason = f"the hook failed ({type(error).__name__})"
     if reason:
         print(f"Blocked by the project hook: {reason}.", file=sys.stderr)
         sys.exit(2)

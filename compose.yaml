@@ -12,7 +12,7 @@ services:
     tmpfs:
       - /var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U reading -d reading"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U reading -d reading"]
       interval: 2s
       retries: 30
 

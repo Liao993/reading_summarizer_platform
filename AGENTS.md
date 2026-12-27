@@ -10,6 +10,7 @@ Saves the articles one person wants to read, scores and summarizes them, and ema
 ## Workflow
 - Every feature goes through three skills: `feature-plan` until the owner approves the Pre-plan, then `feature-build`, then `feature-review`. A message that is only a link to a Pre-plan means: use `feature-build`.
 - Build only from a Pre-plan page in Notion that the owner approved. No approval: stop and say so.
+- Claude Code on the owner's computer has no connectors, so it cannot open Notion. Build in a cloud thread, or ask the owner to paste the approved Pre-plan.
 - Small differences between plan and code: fix and note them. A change to scope, architecture, security, cost or production setup: stop and ask.
 - New branch, tests first, pull request. Merge it yourself when CI is green and the independent review has no open finding, unless that would release unfinished work.
 - Say "it works" only after checking the diff and the test results. Link both.

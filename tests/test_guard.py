@@ -2,6 +2,8 @@
 
 import importlib.util
 import json
+import subprocess
+import sys
 from pathlib import Path
 from types import ModuleType
 
@@ -31,6 +33,14 @@ guard = load_guard()
         ("Bash", {"command": "git -C . push origin HEAD:main"}, "feature"),
         ("Bash", {"command": "git push"}, "main"),
         ("Bash", {"command": "git push --force origin feature"}, "feature"),
+        ("Bash", {"command": "git push -uf origin feature"}, "feature"),
+        ("Bash", {"command": "git push origin +feature"}, "feature"),
+        ("Bash", {"command": 'git push origin "main"'}, "feature"),
+        ("Bash", {"command": "git push --all origin"}, "feature"),
+        ("Bash", {"command": "git push --mirror"}, "feature"),
+        ("Bash", {"command": "git push \\\n origin main"}, "feature"),
+        ("Bash", {"command": "rm -Rf build"}, "feature"),
+        ("Bash", {"command": "cd x && rm -r build"}, "feature"),
         ("Bash", {"command": "psql -c 'DROP TABLE raw_items'"}, "feature"),
         ("Read", {"file_path": "config/.env.production"}, "feature"),
         ("Read", {"file_path": "keys/server.pem"}, "feature"),
@@ -45,11 +55,28 @@ def test_blocks(tool: str, tool_input: dict[str, str], branch: str) -> None:
     [
         ("Bash", {"command": "git push -u origin feature"}),
         ("Bash", {"command": "uv run pytest -q"}),
+        ("Bash", {"command": "git push --follow-tags origin feature-f"}),
+        ("Bash", {"command": "rm notes.txt"}),
         ("Read", {"file_path": "src/reading_summarizer/__init__.py"}),
     ],
 )
 def test_allows(tool: str, tool_input: dict[str, str]) -> None:
     assert guard.reason_to_block(tool, tool_input, "feature") is None
+
+
+@pytest.mark.parametrize(
+    "stdin", ["not json", '{"tool_name": "Bash", "tool_input": 1}']
+)
+def test_a_broken_hook_blocks(stdin: str) -> None:
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, str(ROOT / ".claude/hooks/guard.py")],
+        input=stdin,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 2
 
 
 def test_settings_keep_the_main_protections() -> None:

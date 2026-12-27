@@ -16,4 +16,10 @@ docker compose up    # throwaway Postgres and the app
 
 ## Security of the coding agent
 
-`.claude/settings.json` limits Claude Code on the developer's computer: it works only inside this folder, cannot read secret files, cannot use connectors, and asks before network, install and Docker commands. These limits are one layer, not a wall. Cloud threads in a Claude project do not apply them.
+`.claude/settings.json` and `.claude/hooks/guard.py` limit Claude Code on the developer's computer: no reading secret files or folders outside this one, no connectors, no push to `main` or force push, and a question before network, install and Docker commands.
+
+Know what these limits do not do:
+
+- `uv`, `just`, `docker`, `gh` and git network commands run **outside the sandbox**, because they need files in the home folder or the network. Each asks first. Approving `just check` or `uv run` runs whatever code is in the repo with your full access, so look at the changes before you approve.
+- The rules match the text of a command, so an unusual spelling can get past them. The protection on `main` in GitHub and a production password the agent never sees are the real limits.
+- Cloud threads in a Claude project do not apply these files.

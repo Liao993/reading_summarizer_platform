@@ -46,15 +46,23 @@
       "Bash(git push -f *)",
       "Bash(git push * -f)",
       "Bash(git push * -f *)",
+      "Bash(git push -uf *)",
+      "Bash(git push -fu *)",
+      "Bash(git push * +*)",
+      "Bash(git push *--mirror*)",
+      "Bash(git push *--all*)",
 
       "Bash(rm -r *)",
       "Bash(rm -R *)",
+      "Bash(rm -Rf *)",
+      "Bash(rm -dfr *)",
       "Bash(rm -rf *)",
       "Bash(rm -fr *)",
       "Bash(rm -f -r *)",
       "Bash(rm --recursive *)",
       "Bash(find * -delete*)",
-      "Bash(sudo *)"
+      "Bash(sudo *)",
+      "Bash(gh auth *)"
     ],
     "ask": [
       "WebFetch",
