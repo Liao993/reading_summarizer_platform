@@ -10,4 +10,5 @@ RUN uv sync --locked --no-dev --no-editable
 
 RUN useradd --system app
 USER app
-CMD ["/app/.venv/bin/python", "-m", "reading_summarizer"]
+ENTRYPOINT ["/app/.venv/bin/python", "-m", "reading_summarizer"]
+CMD ["--help"]

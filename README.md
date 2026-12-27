@@ -9,9 +9,17 @@ Status: project setup in progress. No real data is processed yet.
 Needs Docker and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-uv sync              # install
-uv run just check    # format, lint, types, tests
-docker compose up    # throwaway Postgres and the app
+uv sync                             # install
+docker compose up -d --wait db      # throwaway Postgres
+uv run just check                   # format, lint, types, tests
+docker compose up --build app       # create the tables, load five invented articles
+docker compose down                 # throw the database away
+```
+
+Running the load again adds nothing:
+
+```bash
+docker compose run --rm app
 ```
 
 ## Security of the coding agent

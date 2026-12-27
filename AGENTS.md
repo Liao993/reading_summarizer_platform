@@ -4,7 +4,7 @@ Saves the articles one person wants to read, scores and summarizes them, and ema
 
 ## Commands
 - `uv sync`: install.
-- `just check` (or `uv run just check`): format, lint, types, tests. Run it once before each pull request.
+- `just check` (or `uv run just check`): format, lint, types, tests. The tests need the dev database: `docker compose up -d --wait db`. Run it once before each pull request.
 - `docker compose up`: the throwaway dev database and the app.
 
 ## Workflow
