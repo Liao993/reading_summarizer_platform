@@ -1,0 +1,25 @@
+# Development only. The database is thrown away and holds invented data.
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: reading
+      POSTGRES_DB: reading
+      # No password at all. The port is open to this computer only.
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "127.0.0.1:5433:5432"
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U reading -d reading"]
+      interval: 2s
+      retries: 30
+
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://reading@db:5432/reading
+    depends_on:
+      db:
+        condition: service_healthy
