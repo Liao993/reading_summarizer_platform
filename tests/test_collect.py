@@ -27,6 +27,7 @@ def page(page_id: str, **fields: str) -> dict[str, Any]:
     return {
         "object": "page",
         "id": page_id,
+        "parent": {"type": "data_source_id", "data_source_id": SOURCE_ID},
         "properties": {
             "Title": {"type": "title", "title": text(fields.get("title", ""))},
             "URL": {"type": "url", "url": fields.get("url") or None},
@@ -52,6 +53,7 @@ class FakeNotion:
         self.statuses: dict[str, str] = {}
         self.fail_updates = False
         self.gone: set[str] = set()
+        self.titles: list[tuple[str, str]] = []
 
     def client(self) -> NotionClient:
         return NotionClient(
@@ -88,11 +90,27 @@ class FakeNotion:
                 if self.fail_updates:
                     return httpx.Response(400, json={"message": MARKER})
                 properties = json.loads(request.content)["properties"]
-                self.updates.append((page_id, properties))
+                if "Title" in properties:
+                    written = properties["Title"]["title"][0]["text"]["content"]
+                    self.titles.append((page_id, written))
+                    for saved in self.pages:
+                        if saved["id"] == page_id:
+                            saved["properties"]["Title"]["title"] = [
+                                {"plain_text": written}
+                            ]
+                else:
+                    self.updates.append((page_id, properties))
                 return httpx.Response(200, json={})
             chosen = {"name": self.statuses.get(page_id, "New")}
+            found = [p for p in self.pages if p["id"] == page_id]
+            properties = found[0]["properties"] if found else {}
             return httpx.Response(
-                200, json={"properties": {"Status": {"status": chosen}}}
+                200,
+                json={
+                    **(found[0] if found else {}),
+                    "id": page_id,
+                    "properties": {**properties, "Status": {"status": chosen}},
+                },
             )
         page_id = parts[-2]
         return httpx.Response(
@@ -142,7 +160,7 @@ def test_pages_become_raw_rows_and_items(url: str, notion: FakeNotion) -> None:
         "notion",
         {
             "url": "https://medium.com/@x/2",
-            "title": "",
+            "title": "Saved link from medium.com",
             "note": f"{MARKER} note",
             "source": None,
             "body": f"{MARKER} pasted text" + " invented" * 30,
@@ -150,7 +168,7 @@ def test_pages_become_raw_rows_and_items(url: str, notion: FakeNotion) -> None:
     )
     assert items(url) == [
         ("p1", "https://example.com/1", f"{MARKER} one", False, "new"),
-        ("p2", "https://medium.com/@x/2", None, True, "new"),
+        ("p2", "https://medium.com/@x/2", "Saved link from medium.com", True, "new"),
     ]
     assert query(url, "SELECT job, status FROM pipeline_runs") == [
         ("collect", "succeeded")
@@ -297,3 +315,217 @@ def test_collect_says_which_setting_is_missing(
 
     assert main(["collect"]) == 2
     assert "NOTION_TOKEN" in capsys.readouterr().err
+
+
+# What the phone and browser really save, rebuilt with invented words.
+BLOCKED = (
+    "## Why have I been blocked?\n\nThis website is using a security service to "
+    "protect itself from online attacks. " + "Invented words. " * 20
+)
+CHILD = "0123456789abcdef0123456789abcdef"
+
+
+def test_a_block_page_is_not_the_article(url: str, notion: FakeNotion) -> None:
+    notion.bodies["p1"] = BLOCKED
+
+    run(url, notion)
+
+    assert items(url)[0][3] is False
+
+
+def test_a_long_article_about_blocking_is_kept(url: str, notion: FakeNotion) -> None:
+    notion.bodies["p1"] = "Why have I been blocked? " + "Invented words. " * 300
+
+    run(url, notion)
+
+    assert items(url)[0][3] is True
+
+
+def test_a_shared_line_gives_the_link(url: str, notion: FakeNotion) -> None:
+    notion.pages[0]["properties"]["URL"]["url"] = None
+    notion.bodies["p1"] = (
+        "Read \u201cInvented title\u201c by A on Medium: https://blog.example/post-1\n"
+    )
+
+    run(url, notion)
+
+    assert items(url)[0][1] == "https://blog.example/post-1"
+
+
+def test_tags_are_taken_out_of_a_title(url: str, notion: FakeNotion) -> None:
+    notion.pages[0] = page("p1", title="<b>Invented title</b>")
+
+    run(url, notion)
+
+    assert items(url)[0][2] == "Invented title"
+
+
+def test_text_on_a_subpage_is_read(url: str, notion: FakeNotion) -> None:
+    notion.bodies["p1"] = f'<page url="https://app.notion.com/p/{CHILD}">Content</page>'
+    notion.bodies[CHILD] = "Invented article. " * 30
+
+    run(url, notion)
+
+    assert items(url)[0][3] is True
+    body = query(url, "SELECT payload->>'body' FROM raw_items ORDER BY id")[0][0]
+    assert "Invented article." in body
+
+
+def test_a_page_still_without_text_is_read_again(url: str, notion: FakeNotion) -> None:
+    run(url, notion)
+    # Filling a subpage may not change the edit time, so Notion lists nothing.
+    pages, notion.pages = notion.pages, []
+    original = notion.handle
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and request.url.path.endswith("/pages/p1"):
+            return httpx.Response(200, json=pages[0])
+        return original(request)
+
+    notion.handle = handle  # type: ignore[method-assign]
+    notion.bodies["p1"] = "Invented article. " * 30
+
+    assert run(url, notion) == (1, 1)
+    assert items(url)[0][3] is True
+
+
+def test_a_missing_title_is_written_from_the_link_once(
+    url: str, notion: FakeNotion
+) -> None:
+    notion.pages = [
+        page("p1", url="https://medium.com/x/a-plain-guide-31e9974ed20c"),
+        page("p2", title="Typed by the owner", url="https://example.com/a-b"),
+        page("p3"),
+    ]
+
+    run(url, notion)
+
+    assert notion.titles == [("p1", "A plain guide")]
+    assert run(url, notion) == (3, 0)
+    assert len(notion.titles) == 1
+    assert [item[2] for item in items(url)] == [
+        "A plain guide",
+        "Typed by the owner",
+        None,
+    ]
+
+
+def test_a_title_that_cannot_be_written_is_tried_again(
+    url: str, notion: FakeNotion
+) -> None:
+    notion.fail_updates = True
+    assert run(url, notion) == (2, 2)
+    notion.fail_updates = False
+
+    assert run(url, notion) == (2, 1)
+    assert notion.titles == [("p2", "Saved link from medium.com")]
+
+
+CLOUDFLARE = (
+    "## Why have I been blocked?\n\nThis website is using a security service.\n\n"
+    "Include the Cloudflare Ray ID found at the bottom of this page."
+)
+
+
+@pytest.mark.parametrize("length", [10, 300], ids=["short", "long"])
+def test_an_article_beside_a_block_page_is_kept_without_it(
+    url: str, notion: FakeNotion, length: int
+) -> None:
+    child = f'<page url="https://app.notion.com/p/{CHILD}">Content</page>'
+    notion.bodies["p1"] = f"{CLOUDFLARE}\n\n{child}"
+    notion.bodies[CHILD] = "Invented article. " * length
+
+    run(url, notion)
+
+    body = query(url, "SELECT payload->>'body' FROM raw_items ORDER BY id")[0][0]
+    assert "Invented article." in body and "blocked" not in body
+
+
+def test_a_block_page_gives_no_link(url: str, notion: FakeNotion) -> None:
+    notion.pages[0]["properties"]["URL"]["url"] = None
+    notion.bodies["p1"] = CLOUDFLARE.replace(
+        "security service", "security service (https://help.example/blocked)"
+    )
+
+    run(url, notion)
+
+    assert items(url)[0][1] is None
+
+
+def test_the_shared_link_stays_when_text_is_added(url: str, notion: FakeNotion) -> None:
+    notion.pages[0]["properties"]["URL"]["url"] = None
+    notion.bodies["p1"] = (
+        "Read \u201cT\u201c by A on Medium: https://blog.example/post-1\n\n"
+        + "Invented article. " * 30
+    )
+
+    run(url, notion)
+
+    assert items(url)[0][1] == "https://blog.example/post-1"
+
+
+def test_a_page_moved_out_of_the_list_is_left_alone(
+    url: str, notion: FakeNotion
+) -> None:
+    run(url, notion)
+    moved = {"id": "p1", "parent": {"type": "page_id"}, "properties": {}}
+    original = notion.handle
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and request.url.path.endswith("/pages/p1"):
+            return httpx.Response(200, json=moved)
+        return original(request)
+
+    notion.handle = handle  # type: ignore[method-assign]
+    notion.pages = []
+
+    assert run(url, notion) == (0, 0)
+
+
+def test_a_title_typed_in_the_meantime_is_kept(url: str, notion: FakeNotion) -> None:
+    notion.pages = [page("p1", url="https://example.com/a-b")]
+    typed = page("p1", title="Typed just now")
+    original = notion.handle
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and request.url.path.endswith("/pages/p1"):
+            return httpx.Response(200, json=typed)
+        return original(request)
+
+    notion.handle = handle  # type: ignore[method-assign]
+
+    run(url, notion)
+
+    assert notion.titles == []
+    assert items(url)[0][2] == "Typed just now"
+
+
+def test_a_lost_connection_on_the_title_does_not_stop_the_run(
+    url: str, notion: FakeNotion
+) -> None:
+    original = notion.handle
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "PATCH":
+            raise httpx.ReadTimeout("slow")
+        return original(request)
+
+    notion.handle = handle  # type: ignore[method-assign]
+
+    assert run(url, notion) == (2, 2)
+
+
+def test_a_summarized_page_is_not_renamed(url: str, notion: FakeNotion) -> None:
+    notion.fail_updates = True
+    run(url, notion)
+    with psycopg.connect(url) as connection:
+        connection.execute(
+            "INSERT INTO summaries (item_id, raw_item_id, model, prompt_version, "
+            "based_on, result, run_id) SELECT items.id, raw_items.id, 'm', '1', "
+            "'full_text', '{}', raw_items.run_id FROM items JOIN raw_items "
+            "USING (source, source_item_id)"
+        )
+    notion.fail_updates = False
+
+    assert run(url, notion) == (2, 0)
+    assert notion.titles == []

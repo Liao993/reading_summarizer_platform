@@ -26,6 +26,8 @@ docker compose run --rm app
 
 `collect` copies new and changed pages of the Reading List into `raw_items`, then rebuilds `items` from the newest row of each page. A second run adds nothing. It needs `DATABASE_URL`, `NOTION_TOKEN` and `NOTION_READING_LIST_ID`, and prints counts and ids only.
 
+A page saved without a title gets one made from its link. The app copes with what phones and browsers save: text on a subpage is read, a shared line of text gives the link, and the message a site shows when it blocks a visitor is dropped before the page is stored.
+
 ## Summarize
 
 `summarize` asks Gemini for a summary of up to three items that are ready, and writes it back to the Reading List. `run` does `collect` and then `summarize`. Both also need `GEMINI_API_KEY`.
@@ -35,12 +37,16 @@ docker compose run --rm app
 
 ## Release to production
 
-A merge that changes the app starts the **Release** workflow. It first shows the SQL, then waits. Nothing changes until the owner chooses **Review deployments** and approves the `production` environment. It then updates the tables and checks that they exist.
+A merge that changes the app starts the **Release** workflow. It first shows the SQL, then waits. Nothing changes until the owner chooses **Review deployments** and approves the `production` environment. It then updates the tables, checks that they exist and publishes the image as `released`.
 
 - The production password lives only in Neon and in that protected environment.
 - The workflow refuses to release if the environment has no required reviewer.
 - A migration runs in one transaction, so a failed release leaves no half change.
-- To go back, revert the pull request. A table that already exists stays until a new migration removes it.
+- To go back, start **Release** by hand with the full commit id of an earlier release in `go_back_to`. Tables stay until a new migration removes them.
+
+## The job
+
+The **Job** workflow runs `run` from the released image. It is started by hand for now. It uses the `production-job` environment, which holds `DATABASE_URL` (the limited `reading_job` login), `GEMINI_API_KEY`, `NOTION_TOKEN` and `NOTION_READING_LIST_ID`. See `docs/decisions/ADR-004-scheduled-job-and-release.md`.
 
 ## Security of the coding agent
 
