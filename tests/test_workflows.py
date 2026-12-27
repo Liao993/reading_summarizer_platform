@@ -19,9 +19,19 @@ def test_the_job_runs_only_the_released_image() -> None:
         assert unwanted not in job
 
 
-def test_an_image_is_released_only_after_the_migration() -> None:
+def test_an_image_is_released_only_after_the_migration_and_signing() -> None:
     release = read("release.yml")
 
-    assert release.index("check-tables") < release.index(
-        'docker push "$IMAGE:released"'
+    assert (
+        release.index("check-tables")
+        < release.index("actions/attest@")
+        < release.index('docker push "$IMAGE:released"')
     )
+
+
+def test_the_job_checks_who_built_the_image_before_it_gets_secrets() -> None:
+    job = read("job.yml")
+
+    assert "--source-ref refs/heads/main" in job
+    assert "release.yml" in job
+    assert job.index("gh attestation verify") < job.index("secrets.")
