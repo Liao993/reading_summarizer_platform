@@ -16,6 +16,10 @@ class NotionError(Exception):
     """Carries a status code only, never what Notion sent back."""
 
 
+class PageGone(NotionError):
+    """The page was deleted or moved out of reach."""
+
+
 class NotionClient:
     def __init__(
         self,
@@ -38,6 +42,8 @@ class NotionClient:
             if response.status_code not in _TRY_AGAIN or attempt == _TRIES:
                 break
             self._sleep(float(response.headers.get("Retry-After", 2**attempt)))
+        if response.status_code == 404:
+            raise PageGone("Notion answered 404")
         if response.status_code != 200:
             raise NotionError(f"Notion answered {response.status_code}")
         result: dict[str, Any] = response.json()
@@ -76,3 +82,12 @@ class NotionClient:
         answer = self._request("GET", f"/pages/{page_id}/markdown")
         self.truncated += bool(answer.get("truncated"))
         return str(answer["markdown"])
+
+    def status(self, page_id: str) -> str:
+        page = self._request("GET", f"/pages/{page_id}")
+        if page.get("in_trash"):
+            raise PageGone("in the trash")
+        return str(page["properties"]["Status"]["status"]["name"])
+
+    def update(self, page_id: str, properties: dict[str, Any]) -> None:
+        self._request("PATCH", f"/pages/{page_id}", json={"properties": properties})

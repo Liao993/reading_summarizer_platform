@@ -48,6 +48,10 @@ class FakeNotion:
         self.failures: list[int] = []
         self.page_size = 100
         self.incomplete = False
+        self.updates: list[tuple[str, dict[str, Any]]] = []
+        self.statuses: dict[str, str] = {}
+        self.fail_updates = False
+        self.gone: set[str] = set()
 
     def client(self) -> NotionClient:
         return NotionClient(
@@ -76,6 +80,20 @@ class FakeNotion:
                     "request_status": {"type": status},
                 },
             )
+        if parts[-2] == "pages":
+            page_id = parts[-1]
+            if page_id in self.gone:
+                return httpx.Response(404, json={})
+            if request.method == "PATCH":
+                if self.fail_updates:
+                    return httpx.Response(400, json={"message": MARKER})
+                properties = json.loads(request.content)["properties"]
+                self.updates.append((page_id, properties))
+                return httpx.Response(200, json={})
+            chosen = {"name": self.statuses.get(page_id, "New")}
+            return httpx.Response(
+                200, json={"properties": {"Status": {"status": chosen}}}
+            )
         page_id = parts[-2]
         return httpx.Response(
             200, json={"markdown": self.bodies.get(page_id, ""), "truncated": False}
@@ -95,7 +113,7 @@ def notion() -> FakeNotion:
         page("p1", title=f"{MARKER} one", url="https://example.com/1", source="Blog"),
         page("p2", url="https://medium.com/@x/2", note=f"{MARKER} note"),
     ]
-    fake.bodies = {"p2": f"{MARKER} pasted text"}
+    fake.bodies = {"p2": f"{MARKER} pasted text" + " invented" * 30}
     return fake
 
 
@@ -127,7 +145,7 @@ def test_pages_become_raw_rows_and_items(url: str, notion: FakeNotion) -> None:
             "title": "",
             "note": f"{MARKER} note",
             "source": None,
-            "body": f"{MARKER} pasted text",
+            "body": f"{MARKER} pasted text" + " invented" * 30,
         },
     )
     assert items(url) == [
@@ -180,7 +198,7 @@ def test_text_pasted_later_keeps_the_status(url: str, notion: FakeNotion) -> Non
     run(url, notion)
     with psycopg.connect(url) as connection:
         connection.execute("UPDATE items SET status = 'sent'")
-    notion.bodies["p1"] = "Invented text."
+    notion.bodies["p1"] = "Invented text." * 30
 
     assert run(url, notion) == (2, 1)
     assert items(url)[0][3:] == (True, "sent")

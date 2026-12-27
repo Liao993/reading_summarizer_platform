@@ -1,0 +1,33 @@
+"""Remove what the model does not need: links, email addresses, footers."""
+
+import re
+
+# [text](link) and ![text](link) keep their text.
+_MARKDOWN_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+# Notion's own tags carry links in their attributes.
+# A tag has a name and quoted attributes only, so "a < 10 and b > 5" stays.
+_TAG = re.compile(r"""</?[a-z][a-z0-9_-]*(?:[ \t]+[a-z-]+="[^"\n]*")*[ \t]*/?>""")
+_LINK = re.compile(r"(?i)\b(?:https?://|www\.|mailto:)[^\s<>\"']+")
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_FOOTER = re.compile(
+    r"(?i)unsubscribe|manage (?:your )?(?:preferences|subscription)|"
+    r"you(?:'re| are) receiving this|update your preferences|view (?:this )?in"
+)
+
+
+def _without_footer(text: str) -> str:
+    """Cut at the first footer line in the second half. Earlier ones are content."""
+    lines = text.splitlines(keepends=True)
+    for number in range(len(lines) // 2, len(lines)):
+        if _FOOTER.search(lines[number]):
+            return "".join(lines[:number])
+    return text
+
+
+def clean(text: str, *, newsletter: bool = False) -> str:
+    if newsletter:
+        text = _without_footer(text)
+    text = _MARKDOWN_LINK.sub(r"\1", text)
+    text = _TAG.sub("", text)
+    text = _LINK.sub("", text)
+    return _EMAIL.sub("", text).strip()
