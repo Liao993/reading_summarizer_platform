@@ -26,6 +26,8 @@ docker compose run --rm app
 
 `collect` copies new and changed pages of the Reading List into `raw_items`, then rebuilds `items` from the newest row of each page. A second run adds nothing. It needs `DATABASE_URL`, `NOTION_TOKEN` and `NOTION_READING_LIST_ID`, and prints counts and ids only.
 
+The app copes with what phones and browsers save: text on a subpage is read, a shared line of text gives the link, and the message a site shows when it blocks a visitor is dropped before the page is stored.
+
 ## Summarize
 
 `summarize` asks Gemini for a summary of up to three items that are ready, and writes it back to the Reading List. `run` does `collect` and then `summarize`. Both also need `GEMINI_API_KEY`.

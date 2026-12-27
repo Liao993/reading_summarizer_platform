@@ -10,6 +10,8 @@ from urllib.robotparser import RobotFileParser
 
 import httpx
 
+from reading_summarizer.clean import is_block_page
+
 AGENT = "reading-summarizer/0.1 (personal reading list)"
 # Never requested: these sites do not allow automatic collection.
 BLOCKED = ("medium.com", "linkedin.com", "lnkd.in")
@@ -186,7 +188,7 @@ def read_page(
             parser.feed(body.decode("utf-8", "replace"))
             text = parser.text()
             # A login wall or a page built by scripts has next to no text.
-            if len(text) < MIN_CHARACTERS:
+            if len(text) < MIN_CHARACTERS or is_block_page(text):
                 raise ReadFailed
             return text
     raise ReadFailed

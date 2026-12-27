@@ -1,15 +1,21 @@
 """The few Notion calls the job makes."""
 
+import re
 import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
 
+from reading_summarizer.clean import without_block_page
+
 API = "https://api.notion.com/v1"
 VERSION = "2026-12-01"
 _TRY_AGAIN = {429, 500, 502, 503, 504, 529}
 _TRIES = 5
+# A subpage inside a page body. Its 32 characters of id end the link.
+_SUBPAGE = re.compile(r'<page url="[^"]*?([0-9a-f]{32})[^"/]*"')
+_MAX_SUBPAGES = 3
 
 
 class NotionError(Exception):
@@ -79,14 +85,32 @@ class NotionClient:
             body = {**body, "start_cursor": answer["next_cursor"]}
 
     def page_markdown(self, page_id: str) -> str:
+        """The page's text, followed by the text of its first subpages.
+
+        A site's "you are blocked" message is left out of each of them.
+        """
+        body = self._markdown(page_id)
+        parts = [body]
+        for subpage in _SUBPAGE.findall(body)[:_MAX_SUBPAGES]:
+            try:
+                parts.append(self._markdown(subpage))
+            except PageGone:
+                continue
+        return "\n\n".join(without_block_page(part) for part in parts).strip()
+
+    def _markdown(self, page_id: str) -> str:
         answer = self._request("GET", f"/pages/{page_id}/markdown")
         self.truncated += bool(answer.get("truncated"))
         return str(answer["markdown"])
 
-    def status(self, page_id: str) -> str:
+    def page(self, page_id: str) -> dict[str, Any]:
         page = self._request("GET", f"/pages/{page_id}")
         if page.get("in_trash"):
             raise PageGone("in the trash")
+        return page
+
+    def status(self, page_id: str) -> str:
+        page = self.page(page_id)
         return str(page["properties"]["Status"]["status"]["name"])
 
     def update(self, page_id: str, properties: dict[str, Any]) -> None:

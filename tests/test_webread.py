@@ -185,3 +185,13 @@ def test_a_broken_redirect_only_fails_that_link(web: Web) -> None:
 
     with pytest.raises(ReadFailed):
         web.read("https://example.com/a")
+
+
+def test_a_block_page_fails(web: Web) -> None:
+    web.routes["https://example.com/a"] = httpx.Response(
+        200,
+        html="<p>Why have I been blocked?</p><p>" + "Invented words. " * 40 + "</p>",
+    )
+
+    with pytest.raises(ReadFailed):
+        web.read("https://example.com/a")
