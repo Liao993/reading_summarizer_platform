@@ -22,6 +22,15 @@ Running the load again adds nothing:
 docker compose run --rm app
 ```
 
+## Release to production
+
+A merge that changes the app starts the **Release** workflow. It first shows the SQL, then waits. Nothing changes until the owner chooses **Review deployments** and approves the `production` environment. It then updates the tables and checks that they exist.
+
+- The production password lives only in Neon and in that protected environment.
+- The workflow refuses to release if the environment has no required reviewer.
+- A migration runs in one transaction, so a failed release leaves no half change.
+- To go back, revert the pull request. A table that already exists stays until a new migration removes it.
+
 ## Security of the coding agent
 
 `.claude/settings.json` and `.claude/hooks/guard.py` limit Claude Code on the developer's computer: no reading secret files or folders outside this one, no connectors, no push to `main` or force push, and a question before network, install and Docker commands.
