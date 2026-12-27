@@ -44,7 +44,10 @@ class NotionClient:
 
     def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
         for attempt in range(1, _TRIES + 1):
-            response = self._client.request(method, f"{API}{path}", **kwargs)
+            try:
+                response = self._client.request(method, f"{API}{path}", **kwargs)
+            except httpx.HTTPError:
+                raise NotionError("Notion did not answer") from None
             if response.status_code not in _TRY_AGAIN or attempt == _TRIES:
                 break
             self._sleep(float(response.headers.get("Retry-After", 2**attempt)))
@@ -115,3 +118,6 @@ class NotionClient:
 
     def update(self, page_id: str, properties: dict[str, Any]) -> None:
         self._request("PATCH", f"/pages/{page_id}", json={"properties": properties})
+
+    def set_title(self, page_id: str, title: str) -> None:
+        self.update(page_id, {"Title": {"title": [{"text": {"content": title}}]}})

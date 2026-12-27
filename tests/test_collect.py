@@ -53,6 +53,7 @@ class FakeNotion:
         self.statuses: dict[str, str] = {}
         self.fail_updates = False
         self.gone: set[str] = set()
+        self.titles: list[tuple[str, str]] = []
 
     def client(self) -> NotionClient:
         return NotionClient(
@@ -89,7 +90,16 @@ class FakeNotion:
                 if self.fail_updates:
                     return httpx.Response(400, json={"message": MARKER})
                 properties = json.loads(request.content)["properties"]
-                self.updates.append((page_id, properties))
+                if "Title" in properties:
+                    written = properties["Title"]["title"][0]["text"]["content"]
+                    self.titles.append((page_id, written))
+                    for saved in self.pages:
+                        if saved["id"] == page_id:
+                            saved["properties"]["Title"]["title"] = [
+                                {"plain_text": written}
+                            ]
+                else:
+                    self.updates.append((page_id, properties))
                 return httpx.Response(200, json={})
             chosen = {"name": self.statuses.get(page_id, "New")}
             found = [p for p in self.pages if p["id"] == page_id]
@@ -150,7 +160,7 @@ def test_pages_become_raw_rows_and_items(url: str, notion: FakeNotion) -> None:
         "notion",
         {
             "url": "https://medium.com/@x/2",
-            "title": "",
+            "title": "Saved link from medium.com",
             "note": f"{MARKER} note",
             "source": None,
             "body": f"{MARKER} pasted text" + " invented" * 30,
@@ -158,7 +168,7 @@ def test_pages_become_raw_rows_and_items(url: str, notion: FakeNotion) -> None:
     )
     assert items(url) == [
         ("p1", "https://example.com/1", f"{MARKER} one", False, "new"),
-        ("p2", "https://medium.com/@x/2", None, True, "new"),
+        ("p2", "https://medium.com/@x/2", "Saved link from medium.com", True, "new"),
     ]
     assert query(url, "SELECT job, status FROM pipeline_runs") == [
         ("collect", "succeeded")
@@ -379,15 +389,36 @@ def test_a_page_still_without_text_is_read_again(url: str, notion: FakeNotion) -
     assert items(url)[0][3] is True
 
 
-def test_the_words_in_a_link_stand_in_for_a_title(url: str, notion: FakeNotion) -> None:
+def test_a_missing_title_is_written_from_the_link_once(
+    url: str, notion: FakeNotion
+) -> None:
     notion.pages = [
         page("p1", url="https://medium.com/x/a-plain-guide-31e9974ed20c"),
-        page("p2", url="https://lnkd.in/p/gC25ZmK9"),
+        page("p2", title="Typed by the owner", url="https://example.com/a-b"),
+        page("p3"),
     ]
 
     run(url, notion)
 
-    assert [item[2] for item in items(url)] == ["a plain guide", None]
+    assert notion.titles == [("p1", "A plain guide")]
+    assert run(url, notion) == (3, 0)
+    assert len(notion.titles) == 1
+    assert [item[2] for item in items(url)] == [
+        "A plain guide",
+        "Typed by the owner",
+        None,
+    ]
+
+
+def test_a_title_that_cannot_be_written_is_tried_again(
+    url: str, notion: FakeNotion
+) -> None:
+    notion.fail_updates = True
+    assert run(url, notion) == (2, 2)
+    notion.fail_updates = False
+
+    assert run(url, notion) == (2, 1)
+    assert notion.titles == [("p2", "Saved link from medium.com")]
 
 
 CLOUDFLARE = (
@@ -449,3 +480,52 @@ def test_a_page_moved_out_of_the_list_is_left_alone(
     notion.pages = []
 
     assert run(url, notion) == (0, 0)
+
+
+def test_a_title_typed_in_the_meantime_is_kept(url: str, notion: FakeNotion) -> None:
+    notion.pages = [page("p1", url="https://example.com/a-b")]
+    typed = page("p1", title="Typed just now")
+    original = notion.handle
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and request.url.path.endswith("/pages/p1"):
+            return httpx.Response(200, json=typed)
+        return original(request)
+
+    notion.handle = handle  # type: ignore[method-assign]
+
+    run(url, notion)
+
+    assert notion.titles == []
+    assert items(url)[0][2] == "Typed just now"
+
+
+def test_a_lost_connection_on_the_title_does_not_stop_the_run(
+    url: str, notion: FakeNotion
+) -> None:
+    original = notion.handle
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "PATCH":
+            raise httpx.ReadTimeout("slow")
+        return original(request)
+
+    notion.handle = handle  # type: ignore[method-assign]
+
+    assert run(url, notion) == (2, 2)
+
+
+def test_a_summarized_page_is_not_renamed(url: str, notion: FakeNotion) -> None:
+    notion.fail_updates = True
+    run(url, notion)
+    with psycopg.connect(url) as connection:
+        connection.execute(
+            "INSERT INTO summaries (item_id, raw_item_id, model, prompt_version, "
+            "based_on, result, run_id) SELECT items.id, raw_items.id, 'm', '1', "
+            "'full_text', '{}', raw_items.run_id FROM items JOIN raw_items "
+            "USING (source, source_item_id)"
+        )
+    notion.fail_updates = False
+
+    assert run(url, notion) == (2, 0)
+    assert notion.titles == []

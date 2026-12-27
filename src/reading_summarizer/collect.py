@@ -7,7 +7,8 @@ import psycopg
 
 from reading_summarizer import settings
 from reading_summarizer.load import RawItem, RunResult, load
-from reading_summarizer.notion import NotionClient, PageGone
+from reading_summarizer.notion import NotionClient, NotionError, PageGone
+from reading_summarizer.titles import saved_link, title_from_link
 
 JOB = "collect"
 # Only what the owner or the newsletter script writes. The app's own fields stay
@@ -19,8 +20,16 @@ OVERLAP = "1 hour"
 REREAD = 50
 _STILL_EMPTY = """
 SELECT source_item_id FROM items
-WHERE source = 'notion' AND NOT has_text AND status <> 'sent'
+WHERE source = 'notion' AND status <> 'sent' AND (
+    NOT has_text
+    OR title IS NULL
+    AND NOT EXISTS (SELECT 1 FROM summaries WHERE item_id = items.id)
+)
 ORDER BY id DESC LIMIT %s
+"""
+_SUMMARIZED = """
+SELECT 1 FROM summaries JOIN items ON items.id = summaries.item_id
+WHERE items.source = 'notion' AND items.source_item_id = %s
 """
 
 # Rebuilt from the newest raw row of every item, so a rerun changes nothing.
@@ -49,14 +58,7 @@ SELECT
     source,
     source_item_id,
     url,
-    -- Without a title, the words in the link stand in: ".../a-plain-guide-1a2b3c4d5e".
-    coalesce(
-        nullif(regexp_replace(coalesce(title, ''), '</?[a-z]+>', '', 'g'), ''),
-        replace(regexp_replace(
-            substring(url FROM '/([a-z0-9]+(?:-[a-z0-9]+)+)/?(?:[?#].*)?$'),
-            '-[0-9a-f]{8,}$', ''
-        ), '-', ' ')
-    ),
+    nullif(regexp_replace(coalesce(title, ''), '</?[a-z]+>', '', 'g'), ''),
     has_text
 FROM (
     SELECT
@@ -112,6 +114,34 @@ def _raw_item(page: dict[str, Any], body: str) -> RawItem:
     return RawItem("notion", page["id"], payload)
 
 
+def _named(
+    connection: psycopg.Connection, notion: NotionClient, item: RawItem
+) -> RawItem:
+    """Give a page without a title one made from its link, in Notion too.
+
+    The title goes into the raw row as well, so the next read finds nothing new.
+    A summarized page is left alone: a new title would ask for a second summary.
+    """
+    payload = item.payload
+    if payload["title"]:
+        return item
+    link = saved_link(payload["url"], payload["body"])
+    title = title_from_link(link) if link else None
+    if not title or connection.execute(_SUMMARIZED, (item.source_item_id,)).fetchone():
+        return item
+    try:
+        # Looked up again just before writing: the owner may have typed one since.
+        now = notion.page(item.source_item_id)
+        typed = _text(now["properties"]["Title"]["title"])
+        if typed:
+            title = typed
+        else:
+            notion.set_title(item.source_item_id, title)
+    except NotionError:
+        return item  # Tried again on the next run.
+    return RawItem(item.source, item.source_item_id, {**payload, "title": title})
+
+
 def collect(database_url: str, notion: NotionClient, data_source_id: str) -> RunResult:
     def fetch(connection: psycopg.Connection) -> list[RawItem]:
         row = connection.execute(
@@ -132,7 +162,12 @@ def collect(database_url: str, notion: NotionClient, data_source_id: str) -> Run
                 # Skip a page the owner has since moved out of the list.
                 if _in_list(page, data_source_id):
                     pages.append(page)
-        return [_raw_item(page, notion.page_markdown(page["id"])) for page in pages]
+        return [
+            _named(
+                connection, notion, _raw_item(page, notion.page_markdown(page["id"]))
+            )
+            for page in pages
+        ]
 
     def transform(connection: psycopg.Connection) -> None:
         connection.execute(
