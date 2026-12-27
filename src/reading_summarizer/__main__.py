@@ -7,7 +7,7 @@ import sys
 from psycopg.conninfo import conninfo_to_dict
 
 from reading_summarizer import __version__
-from reading_summarizer.db import migrate
+from reading_summarizer.db import migrate, migration_sql, missing_tables
 from reading_summarizer.load import load
 from reading_summarizer.sample_data import SAMPLE_ITEMS
 
@@ -29,11 +29,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument(
         "command",
-        choices=["migrate", "sample-load"],
+        choices=["migrate", "sample-load", "check-tables", "migration-sql"],
         help="migrate: update the tables. "
+        "check-tables: fail if a table is missing. "
+        "migration-sql: print the SQL, without a database. "
         "sample-load: migrate, then load invented articles (development only).",
     )
     command = parser.parse_args(argv).command
+
+    if command == "migration-sql":
+        print(migration_sql())
+        return 0
 
     database_url = os.environ.get("DATABASE_URL")
     if not database_url:
@@ -43,6 +49,12 @@ def main(argv: list[str] | None = None) -> int:
         if command == "sample-load" and not _is_local(database_url):
             print("sample-load is for development databases.", file=sys.stderr)
             return 2
+        if command == "check-tables":
+            missing = missing_tables(database_url)
+            print(
+                f"missing tables: {', '.join(missing)}" if missing else "tables exist"
+            )
+            return 1 if missing else 0
         migrate(database_url)
         print("schema is up to date")
         if command == "sample-load":

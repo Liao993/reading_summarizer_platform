@@ -1,0 +1,63 @@
+name: Release
+on:
+  push:
+    branches: [main]
+    paths:
+      - src/**
+      - pyproject.toml
+      - uv.lock
+      - Dockerfile
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # To read the protection rules of the environment.
+  actions: read
+
+concurrency:
+  group: production-release
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Without a reviewer, the release job would run by itself. Stop before that.
+      - name: Check that a release waits for approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rules=$(gh api "repos/$GITHUB_REPOSITORY/environments/production" \
+            --jq '[.protection_rules[].type] | join(",")')
+          echo "protection rules: $rules"
+          [[ ",$rules," == *",required_reviewers,"* ]]
+      - name: Show what the release will do
+        run: |
+          docker build --quiet --tag app .
+          {
+            echo "### Release of ${GITHUB_SHA::7}"
+            echo "Updates the production tables to the latest migration. All migration SQL:"
+            echo '```sql'
+            docker run --rm app migration-sql
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    needs: preview
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: docker build --quiet --tag app .
+      # "-e DATABASE_URL" hands the value over without writing it in the command.
+      - run: docker run --rm -e DATABASE_URL app migrate
+      - run: docker run --rm -e DATABASE_URL app check-tables
